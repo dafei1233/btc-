@@ -227,7 +227,7 @@ function connect(){
     c.sell=c.sell.filter(x=>x.time>=cutoff);
    }
 
-   if(d.e==="markPrice"){
+  if(d.e==="markPriceUpdate"){
     c.funding=Number(d.r);
     c.mark=Number(d.p);
    }
