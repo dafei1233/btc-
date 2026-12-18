@@ -1,0 +1,215 @@
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BTC 云端量化监控系统</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090e18;color:#e8eef8;font-family:Arial,"Microsoft YaHei",sans-serif}
+header{padding:18px;background:#111b2b;border-bottom:1px solid #26354b}
+h2{margin:0;font-size:21px;color:#f5c542}
+.sub{font-size:12px;color:#8da2bf;margin-top:7px}
+main{padding:12px;max-width:900px;margin:auto}
+.panel{background:#121d2d;border:1px solid #25364d;border-radius:12px;padding:14px;margin-bottom:12px}
+.panel h3{font-size:15px;margin:0 0 12px;color:#f5c542}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}
+.item{background:#1a2940;border-radius:9px;padding:12px;min-width:0}
+.name{font-size:13px;color:#9db1ce}
+.price{font-size:19px;font-weight:bold;margin:8px 0;overflow-wrap:anywhere}
+.green{color:#18d69b}.red{color:#ff647c}.yellow{color:#f5c542}
+.small{font-size:12px;color:#91a5c1}
+button{background:#f5c542;border:0;border-radius:7px;padding:10px 14px;font-weight:bold}
+.status{font-size:12px;color:#9db1ce;line-height:1.8}
+table{width:100%;border-collapse:collapse;font-size:12px}
+td,th{padding:9px 5px;border-bottom:1px solid #26364b;text-align:left}
+th{color:#9db1ce}
+#log{max-height:220px;overflow:auto;font-size:12px;line-height:1.8}
+canvas{width:100%;height:190px;background:#0b1422;border-radius:8px}
+</style>
+</head>
+<body>
+<header>
+<h2>BTC 云端量化监控系统</h2>
+<div class="sub">BINANCE USDⓈ-M · 实时行情 · 60分钟方向分析 · 模拟预测</div>
+</header>
+<main>
+<div class="panel">
+<h3>云端连接状态</h3>
+<div class="status" id="connection">正在连接云端后台...</div>
+<button onclick="connect()">重新连接</button>
+<button onclick="toggleScan()" id="scanBtn">暂停分析</button>
+</div>
+
+<div class="panel">
+<h3>市场实时数据</h3>
+<div class="grid" id="coins"></div>
+</div>
+
+<div class="panel">
+<h3>BTC 1分钟K线</h3>
+<canvas id="chart" width="700" height="190"></canvas>
+<div class="small" id="chartStatus">等待云端K线数据...</div>
+</div>
+
+<div class="panel">
+<h3>市场指标</h3>
+<div class="grid" id="indicators"></div>
+</div>
+
+<div class="panel">
+<h3>60分钟方向分析</h3>
+<div class="grid" id="signals"></div>
+</div>
+
+<div class="panel">
+<h3>预测记录</h3>
+<div style="overflow-x:auto">
+<table>
+<thead><tr><th>币种</th><th>方向</th><th>预测价格</th><th>当前价格</th><th>状态</th></tr></thead>
+<tbody id="records"><tr><td colspan="5">等待首次分析...</td></tr></tbody>
+</table>
+</div>
+</div>
+
+<div class="panel">
+<h3>系统日志</h3>
+<div id="log">系统启动，等待连接...</div>
+</div>
+</main>
+
+<script>
+const symbols=["BTCUSDT","ETHUSDT","BNBUSDT","SOLUSDT","XRPUSDT","DOGEUSDT","ADAUSDT","LINKUSDT","AVAXUSDT","TRXUSDT"];
+let ws=null,scanTimer=null,scanning=true;
+let prices={},candles=[],indicators={},signals={},records=[];
+
+function log(s){
+const el=document.getElementById("log");
+el.innerHTML="<div>"+new Date().toLocaleTimeString()+" "+s+"</div>"+el.innerHTML;
+}
+
+function connect(){
+if(ws)try{ws.close()}catch(e){}
+const protocol=location.protocol==="https:"?"wss:":"ws:";
+const url=protocol+"//"+location.host+"/ws";
+ws=new WebSocket(url);
+ws.onopen=()=>{
+document.getElementById("connection").innerHTML='<span class="green">云端连接成功</span>';
+log("云端WebSocket已连接");
+};
+ws.onmessage=e=>{
+try{handleData(JSON.parse(e.data))}catch(err){}
+};
+ws.onclose=()=>{
+document.getElementById("connection").innerHTML='<span class="red">连接断开，5秒后重试</span>';
+setTimeout(connect,5000);
+};
+ws.onerror=()=>log("连接异常，检查云端服务");
+}
+
+function handleData(d){
+if(d.type==="ticker"||d.type==="price"){
+const s=d.symbol;
+if(s)prices[s]=Number(d.price||d.lastPrice);
+renderCoins();
+}
+if(d.type==="market"||d.type==="snapshot"){
+if(d.prices)Object.assign(prices,d.prices);
+if(d.indicators)Object.assign(indicators,d.indicators);
+if(d.candles)candles=d.candles;
+if(d.signals)Object.assign(signals,d.signals);
+renderAll();
+}
+if(d.type==="candle"&&d.symbol==="BTCUSDT"){
+candles=d.candles||candles;
+drawChart();
+}
+if(d.type==="indicator"){
+indicators[d.symbol]=d;
+renderIndicators();
+}
+if(d.type==="signal"){
+signals[d.symbol]=d;
+renderSignals();
+}
+}
+
+function renderCoins(){
+document.getElementById("coins").innerHTML=symbols.map(s=>{
+const p=prices[s];
+return `<div class="item"><div class="name">${s}</div>
+<div class="price">${p?Number(p).toLocaleString("en-US",{maximumFractionDigits:5}):"--"}</div>
+<div class="small">实时行情</div></div>`;
+}).join("");
+}
+
+function renderIndicators(){
+document.getElementById("indicators").innerHTML=symbols.map(s=>{
+const d=indicators[s]||{};
+return `<div class="item"><div class="name">${s}</div>
+<div class="small">资金费率：${d.fundingRate??"--"}</div>
+<div class="small">持仓量：${d.openInterest??"--"}</div>
+<div class="small">成交量：${d.volume??"--"}</div></div>`;
+}).join("");
+}
+
+function renderSignals(){
+document.getElementById("signals").innerHTML=symbols.map(s=>{
+const d=signals[s]||{};
+let direction=d.direction||"等待数据";
+let cls=direction==="上涨"||direction==="看涨"?"green":direction==="下跌"||direction==="看跌"?"red":"yellow";
+return `<div class="item"><div class="name">${s}</div>
+<div class="price ${cls}">${direction}</div>
+<div class="small">信号强度：${d.strength??"--"}</div>
+<div class="small">分析时间：${d.time??"--"}</div></div>`;
+}).join("");
+}
+
+function renderRecords(){
+document.getElementById("records").innerHTML=records.slice(-30).reverse().map(r=>
+`<tr><td>${r.symbol}</td><td class="${r.direction==="上涨"?"green":"red"}">${r.direction}</td>
+<td>${r.target}</td><td>${r.current}</td><td>${r.status}</td></tr>`
+).join("")||'<tr><td colspan="5">暂无记录</td></tr>';
+}
+
+function drawChart(){
+const c=document.getElementById("chart"),ctx=c.getContext("2d");
+ctx.clearRect(0,0,c.width,c.height);
+if(!candles.length){
+document.getElementById("chartStatus").textContent="等待云端K线数据...";
+return;
+}
+const data=candles.slice(-60).map(x=>Array.isArray(x)?Number(x[4]):Number(x.close));
+const min=Math.min(...data),max=Math.max(...data),range=max-min||1;
+ctx.strokeStyle="#18d69b";ctx.lineWidth=2;ctx.beginPath();
+data.forEach((v,i)=>{
+const x=i/(data.length-1||1)*c.width;
+const y=c.height-12-(v-min)/range*(c.height-24);
+if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+});
+ctx.stroke();
+document.getElementById("chartStatus").textContent="BTC K线数据："+data.length+"根";
+}
+
+function renderAll(){
+renderCoins();renderIndicators();renderSignals();drawChart();renderRecords();
+}
+
+function analyze(){
+if(!scanning)return;
+log("执行一次市场扫描");
+}
+
+function toggleScan(){
+scanning=!scanning;
+document.getElementById("scanBtn").textContent=scanning?"暂停分析":"开始分析";
+log(scanning?"恢复分析":"暂停分析");
+}
+
+connect();
+renderAll();
+scanTimer=setInterval(analyze,10000);
+</script>
+</body>
+</html>
